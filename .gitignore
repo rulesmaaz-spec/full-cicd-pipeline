@@ -1,25 +1,68 @@
+# ─────────────────────────────────────────
 # Terraform
-.terraform/
+# ─────────────────────────────────────────
+# Local provider plugins and modules
+**/.terraform/
+
+# State files (can contain sensitive values)
 *.tfstate
 *.tfstate.*
-*.tfstate.lock.info
-*.tfplan
-terraform.tfvars
 crash.log
-# NOTE: .terraform.lock.hcl IS intentionally NOT ignored — commit it.
+crash.*.log
 
-# Secrets / keys
+# Variable files (hold your IP, key pair name, etc.)
+*.tfvars
+*.tfvars.json
+!example.tfvars
+
+# Plan output and local overrides
+*.tfplan
+tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Keep .terraform.lock.hcl committed so provider versions stay pinned
+
+# ─────────────────────────────────────────
+# Secrets and keys
+# ─────────────────────────────────────────
 *.pem
 *.key
+*.ppk
+id_rsa*
+id_ed25519*
 .env
 .env.*
+*.secret
+credentials
+.aws/
 
+# ─────────────────────────────────────────
 # Python
+# ─────────────────────────────────────────
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+venv/
 .venv/
+env/
 
-# IDE / OS
-.idea/
+# ─────────────────────────────────────────
+# Docker
+# ─────────────────────────────────────────
+docker-compose.override.yml
+
+# ─────────────────────────────────────────
+# Editors and OS
+# ─────────────────────────────────────────
 .vscode/
+.idea/
+*.swp
+*~
 .DS_Store
+Thumbs.db

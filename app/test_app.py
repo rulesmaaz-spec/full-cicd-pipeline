@@ -17,4 +17,4 @@ def test_index_returns_html():
     client = app.test_client()
     resp = client.get('/')
     assert resp.status_code == 200
-    assert b'Deployed via Full CI/CD Pipeline!' in resp.data
+    assert b'Deployed via Mohammad Maaz Full CI/CD Pipeline!' in resp.data

@@ -5,6 +5,21 @@ terraform {
 }
 
 provider "aws" { region = "ap-south-1" }
+#--------------------------------------------------
+#
+terraform {
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+  }
+
+  backend "s3" {
+    bucket         = "capstone-tf-state-XXXXXXXX"     # ← from bootstrap output
+    key            = "capstone/terraform.tfstate"
+    region         = "ap-south-1"
+    dynamodb_table = "capstone-tf-state-lock"
+    encrypt        = true
+  }
+}
 
 # ─────────────────────────────────────────────────────────────
 # ECR Repository
@@ -26,7 +41,7 @@ resource "aws_security_group" "web" {
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [var.my_ip_cidr]
   }
 
   ingress {

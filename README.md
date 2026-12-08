@@ -1,129 +1,301 @@
-# Full CI/CD Pipeline — Terraform · AWS · Docker · GitHub Actions
+# Full CI/CD Pipeline: Terraform, Docker, Amazon ECR, EC2 and GitHub Actions
 
-## What it does and why it exists
+[![CI/CD](https://github.com/rulesmaaz-spec/full-cicd-pipeline/actions/workflows/deploy.yml/badge.svg)](https://github.com/rulesmaaz-spec/full-cicd-pipeline/actions/workflows/deploy.yml)
+![Terraform](https://img.shields.io/badge/IaC-Terraform-7B42BC?logo=terraform&logoColor=white)
+![AWS](https://img.shields.io/badge/Cloud-AWS-FF9900?logo=amazonaws&logoColor=white)
+![Docker](https://img.shields.io/badge/Container-Docker-2496ED?logo=docker&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)
 
-**What it does:**
-This project is a fully automated CI/CD assembly line. When a developer pushes code to the `main` branch, the pipeline automatically tests the code, builds a Docker image, pushes it to AWS ECR, and securely deploys it to a live AWS EC2 server. Zero manual commands are run on the server.
+An end-to-end, hands-off delivery pipeline. A single `git push` to `main` tests a Python app, builds a Docker image, pushes it to Amazon ECR and deploys it to an EC2 instance. The cloud infrastructure is provisioned entirely with Terraform, so the whole environment can be created or destroyed with one command.
 
-**Why it exists:**
-Before automated pipelines, deploying software was a manual, error-prone process (using FTP, manual SSH, and hardcoded passwords) that often led to downtime and the classic "it works on my machine" problem. 
+**Live result:** `git push` → trigges workflow → tests pass → image built → pushed to ECR → container replaced on EC2 → serving traffic on port 80, in about **1 minute**.
 
-This project exists to solve those real-world engineering problems:
-* **Eliminating Human Error:** The pipeline runs the exact same deployment steps every single time. It is incapable of making typos.
-* **Environment Consistency:** By using Docker, the application runs in the exact same environment on the developer's laptop as it does on the AWS server.
-* **Security by Design:** It eliminates hardcoded passwords by using GitHub Secrets and AWS IAM Roles to securely authenticate between services.
-* **Deployment Traceability:** Every Docker image is tagged with the Git Commit SHA (`${{ github.sha }}`). We never use the `:latest` tag, meaning we always know the exact version of the code running in production.
+---
 
-## Demo
-![demo](docs/pipelinecapstone.png)
-*Screenshot: GitHub Actions showing successful test, build, and deploy jobs.*
+## Table of Contents
 
-![Live App](docs/output.png)
-*Screenshot: The Flask application running live on the AWS EC2 instance.*
+1. [Architecture](#architecture)
+2. [How the pipeline works](#how-the-pipeline-works)
+3. [Tech stack](#tech-stack)
+4. [Repository structure](#repository-structure)
+5. [Infrastructure as Code](#infrastructure-as-code)
+6. [Security decisions](#security-decisions)
+7. [Proof it works](#proof-it-works)
+8. [Run it yourself](#run-it-yourself)
+9. [Key design decisions](#key-design-decisions)
+10. [Roadmap](#roadmap)
 
-![Live App](docs/terminal_output.png)
-*Screenshot: Showing output via terminal.*
+---
 
-## How is it built?
+## Architecture
 
-### Architecture Diagram
-```mermaid
-graph TD
-    Dev[Developer Push] -->|git push main| GHA[GitHub Actions]
-    
-    subgraph CI Pipeline
-    GHA -->|1. Run Tests| Pytest[pytest + Flask Test Client]
-    GHA -->|2. Build Image| Docker[Docker Build]
-    GHA -->|3. Authenticate| AWS_Auth[AWS IAM Credentials]
-    GHA -->|4. Push Image| ECR[(AWS ECR)]
-    end
-    
-    subgraph CD Pipeline
-    GHA -->|5. SSH via Appleboy| EC2[AWS EC2 Instance]
-    EC2 -->|6. Authenticate via IAM Role| ECR
-    EC2 -->|7. Pull & Run| DockerRun[Docker Container :80]
-    end
-    
-    User((End User)) -->|HTTP :80| DockerRun 
+![Architecture](docs/Architecture.png)
 
-```
-## CI/CD Pipeline Flow
 
-1. **Trigger:** A developer pushes code to the `main` branch.
-2. **Continuous Integration (CI):** GitHub Actions runs `pytest` to ensure the app is healthy, then builds the Docker image.
-3. **Artifact Storage:** The image is tagged with the Git Commit SHA and pushed to **AWS ECR**.
-4. **Continuous Deployment (CD):** GitHub Actions securely SSHes into the **AWS EC2** instance.
-5. **Container Swap:** The EC2 instance authenticates via its IAM Role, pulls the new image, stops the old container, and starts the new one on port 80.
-6. **Live:** The new version is available to the end user.
-
-## Tech Stack
-| Area | Tools |
+| Component | Role |
 |---|---|
-| Cloud | AWS (VPC, EC2, RDS, ALB) |
-| IaC | Terraform |
-| CI/CD | GitHub Actions |
-| Containers | Docker |
+| **GitHub repo + Actions** | Source of truth and the CI/CD engine |
+| **GitHub Secrets** | Holds AWS credentials and the SSH key, never stored in code |
+| **Amazon ECR** | Private registry for Docker images |
+| **EC2 (Ubuntu 22.04, t3.micro)** | Runs the Docker container |
+| **IAM role + instance profile** | Lets EC2 pull from ECR with no stored credentials |
+| **Security group** | SSH limited to one IP, HTTP open on port 80 |
+| **Terraform** | Provisions every AWS resource above |
 
-## Project Features
+---
 
-### 🚀 CI/CD & Automation
-* **Zero-Touch Deployment:** Fully automated pipeline from `git push` to a live AWS EC2 instance without any manual server commands.
-* **Pipeline Gating:** The deployment job will only trigger if the application tests pass successfully.
-* **Immutable Deployments:** Docker images are tagged using the Git Commit SHA (`${{ github.sha }}`), completely eliminating the `:latest` tag problem and ensuring perfect deployment traceability.
-* **Automated Cleanup:** The deployment script automatically runs `docker image prune` to prevent the EC2 server's disk from filling up with old images.
+## How the pipeline works
 
-### 🏗️ Infrastructure as Code (IaC)
-* **100% Terraform Provisioned:** All AWS resources (EC2, ECR, IAM, Security Groups) are defined as code.
-* **Dynamic AMI Lookup:** Uses Terraform `data` blocks to always fetch the most recent Ubuntu 22.04 AMI, ensuring the server is always up-to-date.
-* **Automated Server Bootstrapping:** Utilizes EC2 `user_data` to automatically install Docker and the AWS CLI the moment the server spins up.
-
-### 🔒 Security (DevSecOps Mindset)
-* **Least Privilege Access:** The EC2 server does not use hardcoded AWS credentials. It uses an **IAM Instance Profile** with strictly scoped `AmazonEC2ContainerRegistryReadOnly` permissions to pull images.
-* **Secret Management:** AWS keys and SSH private keys are securely stored in **GitHub Secrets** and injected at runtime; no secrets exist in the source code.
-* **Container Hardening:** The Dockerfile creates a dedicated, **non-root user** (`appuser`) to run the application, mitigating container breakout risks.
-* **Health Monitoring:** The Docker image includes a native `HEALTHCHECK` instruction that continuously pings the Flask `/health` endpoint to ensure the app is responsive.
-
-### 🐳 Application & Containerization
-* **Production-Ready WSGI:** The Python Flask application is served using **Gunicorn**, not the Flask development server, making it production-capable.
-* **Multi-Stage Dockerfile:** Features a `python:3.11-slim` base image to keep the container lightweight and secure.
-* **Environment Variables:** The application dynamically reads the `APP_VERSION` environment variable, displaying the Git SHA on the live webpage to visually prove which version is running.
-
-## Getting Started
-
-### Prerequisites
-- Docker, Terraform, AWS CLI (versions)
-
-### Run locally
-```bash
-git clone https://github.com/USERNAME/REPO.git
-cd REPO
-cp .env.example .env
-docker compose up
+```mermaid
+flowchart LR
+    A[git push to main] --> B[Install dependencies]
+    B --> C[Run pytest]
+    C --> D[Configure AWS credentials]
+    D --> E[Login to ECR]
+    E --> F[Build image, tag = commit SHA]
+    F --> G[Push to ECR]
+    G --> H[SSH into EC2]
+    H --> I[Pull image from ECR]
+    I --> J[Replace running container]
+    J --> K[Live on port 80]
 ```
-Open http://localhost:8080
 
-## Project Structure
+The workflow (`.github/workflows/deploy.yml`) has two dependent jobs. If the first fails, the second never runs, so a broken build can never reach the server.
+
+**Job 1: `test-and-build`** (about 45 s)
+1. Check out the code and set up Python
+2. Install dependencies and run the `pytest` suite
+3. Authenticate to AWS and log in to Amazon ECR
+4. Build the Docker image, **tag it with the Git commit SHA**, and push it to ECR
+
+**Job 2: `deploy`** (about 12 s)
+1. SSH into the EC2 instance
+2. Pull the exact image for this commit from ECR (authenticated through the instance's IAM role)
+3. Stop the old container and start the new one
+
+Because every image is tagged with its commit SHA, the version shown on the web page maps straight back to a Git commit. Rolling back means redeploying an older tag.
+
+Sequence view of one full run:
+
+![Sequence diagram](docs/pipeline-sequence.png)
+
+---
+
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Application | Python 3.11, Flask 3.0, Gunicorn 21.2 |
+| Testing | pytest |
+| Containerization | Docker (`python:3.11-slim-bookworm`) |
+| Registry | Amazon ECR |
+| Compute | Amazon EC2 (Ubuntu 22.04, t3.micro) |
+| IaC | Terraform (AWS provider ~> 5.0) |
+| CI/CD | GitHub Actions |
+| Access control | AWS IAM, Security Groups, GitHub Secrets |
+| Region | `ap-south-1` (Mumbai) |
+
+---
+
+## Repository structure
+
 ```
 .
 ├── app/
+│   ├── app.py              # Flask app with / and /health endpoints
+│   ├── test_app.py         # pytest tests for both endpoints
+│   ├── requirements.txt    # Pinned dependencies
+│   └── Dockerfile          # Non-root image with HEALTHCHECK
 ├── terraform/
+│   ├── main.tf             # ECR, security group, IAM, EC2
+│   ├── variables.tf        # key_name, my_ip_cidr
+│   └── terraform.tfvars    # Local values (not committed)
+├── bootstrap/
+│   └── main.tf             # S3 bucket + DynamoDB table for remote state
 ├── .github/workflows/
-└── docs/
+│   └── deploy.yml          # The CI/CD pipeline
+└── docs/                   # Diagrams and screenshots
 ```
-## CI/CD Pipeline
-git push ──> pytest ──> docker build ──> docker push (ECR) ──> ssh (EC2) ──> docker pull ──> docker run ──> Live App 🚀
 
-## Security Decisions
-- No secrets in the repo, credentials come from GitHub Secrets
-- Non-root container user
-- Least-privilege IAM
+---
 
-## What I Learned
-- A real problem you hit and how you fixed it
-- A trade-off you made and why
+## Infrastructure as Code
 
-## Future Improvements
-- Honest list of next steps
+Running `terraform apply` creates **6 resources**:
+
+| Resource | Purpose |
+|---|---|
+| `aws_ecr_repository.app` | Private Docker registry (`full-cicd-capstone`) |
+| `aws_security_group.web` | SSH (22) from my IP only, HTTP (80) from anywhere |
+| `aws_iam_role.ec2_ecr` | Role the EC2 instance can assume |
+| `aws_iam_role_policy_attachment.ec2_ecr_readonly` | Attaches `AmazonEC2ContainerRegistryReadOnly` |
+| `aws_iam_instance_profile.ec2_ecr` | Connects the role to the instance |
+| `aws_instance.app` | Ubuntu 22.04 server, with Docker installed via `user_data` |
+
+The Ubuntu AMI is looked up with a `data "aws_ami"` source, so the code always picks the latest official Canonical image and never hardcodes an AMI ID.
+
+**Remote state bootstrap.** The `bootstrap/` stack creates the backend that Terraform state lives in:
+- S3 bucket with a random suffix for global uniqueness
+- Versioning enabled, AES-256 encryption, all public access blocked
+- DynamoDB table for state locking, so two applies can never run at once
+
+Outputs after apply: `ec2_public_ip` and `ecr_repository_url`.
+
+---
+
+## Security decisions
+
+- **Least privilege for registry access.** EC2 pulls images through an IAM role limited to ECR **read-only**. No AWS keys are stored on the server.
+- **Restricted SSH.** Port 22 is open to a single `/32` address passed as a variable, not to the world.
+- **Non-root container.** The image creates a dedicated system user with no login shell and runs the app as that user.
+- **Production server.** Gunicorn runs the app, not Flask's development server.
+- **Container health check.** The Dockerfile has a `HEALTHCHECK` that calls `/health`, so Docker marks an unhealthy container.
+- **No secrets in code.** AWS credentials and the SSH key live in GitHub Secrets.
+- **Pinned dependencies and slim base image.** Reproducible builds with a smaller attack surface.
+- **Immutable, traceable releases.** Images are tagged with the commit SHA.
+- **Protected Terraform state.** Versioned, encrypted S3 bucket with locking.
+
+---
+
+## Proof of works
+
+**1. Infrastructure provisioned with Terraform** (6 added, 0 changed, 0 destroyed)
+
+![Terraform apply](docs/terraform-output.png)
+
+![Terraform state list](docs/terraform-resources.png)
+
+**2. Pipeline run: both jobs green, total 1m 3s**
+
+![Pipeline summary](docs/pipelinecapstone.png)
+
+**3. `test-and-build` job: tests, ECR login, build and push**
+
+![Test and build job](docs/testjob.png)
+
+**4. `deploy` job: SSH deploy to EC2**
+
+![Deploy job](docs/deployjon.png)
+
+**5. Running EC2 instance and security group**
+
+![EC2 instance](docs/ec2.png)
+
+![Security group](docs/sgs.png)
+
+**6. Live application, with the Git commit SHA as the version**
+
+![Live app](docs/output.png)
+
+![curl output](docs/terminal_output.png)
+
+---
+
+## Run it yourself
+
+### Prerequisites
+- AWS account and AWS CLI configured
+- Terraform >= 1.6
+- An existing EC2 key pair in `ap-south-1`
+- A GitHub repository with Actions enabled
+
+### 1. (Optional) Create the remote state backend
+
+```bash
+cd bootstrap
+terraform init
+terraform apply
+# note the state_bucket and lock_table outputs
+```
+
+Then set the `bucket` value in the `backend "s3"` block of `terraform/main.tf`.
+
+### 2. Provision the infrastructure
+
+```bash
+cd terraform
+cat > terraform.tfvars <<EOF
+key_name   = "your-key-pair-name"
+my_ip_cidr = "YOUR.PUBLIC.IP/32"
+EOF
+
+terraform init
+terraform apply
+```
+
+Note the `ec2_public_ip` and `ecr_repository_url` outputs.
+
+### 3. Add GitHub repository secrets
+
+Under **Settings → Secrets and variables → Actions**, add:
+
+| Secret | Value |
+|---|---|
+| AWS access key ID | IAM user key with ECR push permission |
+| AWS secret access key | Matching secret |
+| EC2 host | The `ec2_public_ip` output |
+| EC2 SSH private key | Private key of the key pair |
+
+### 4. Deploy
+
+```bash
+git push origin main
+```
+
+Watch the run in the **Actions** tab, then verify:
+
+```bash
+curl http://<EC2_PUBLIC_IP>/health
+# {"status":"healthy"}
+```
+
+### Run the app locally
+
+```bash
+cd app
+pip install -r requirements.txt
+pytest
+docker build -t full-cicd-app .
+docker run -p 5000:5000 full-cicd-app
+```
+
+### Tear down (avoid AWS charges)
+
+```bash
+cd terraform && terraform destroy
+```
+
+---
+
+## Key design decisions
+
+**Why tag images with the commit SHA instead of `latest`?** `latest` is mutable and hides which code is running. A SHA tag gives full traceability and an easy rollback path.
+
+**Why an IAM instance profile instead of storing AWS keys on EC2?** Credentials on a server can leak or expire. A role provides short-lived credentials automatically and can be tightly scoped to read-only.
+
+**Why remote state with locking?** Local state is a single point of failure and cannot be shared safely. S3 gives durability and versioning, DynamoDB prevents concurrent writes.
+
+**Why make deploy depend on test-and-build?** The pipeline is a gate: nothing reaches the server unless tests pass and the image is safely in the registry.
+
+**Why a data source for the AMI?** The code stays portable and always gets a current, official image.
+
+---
+
+## Flaws
+
+Planned improvements, in priority order:
+
+- [ ] Automated post-deploy smoke test against `/health` with automatic failure
+- [ ] Static analysis (`flake8`), secret scanning (Gitleaks) and image vulnerability scanning (Trivy) as pipeline gates
+- [ ] Replace long-lived AWS keys with GitHub OIDC and a short-lived assumed role
+- [ ] HTTPS with an Application Load Balancer and ACM certificate
+- [ ] Zero-downtime blue/green deployment
+- [ ] Replace SSH deploys with AWS Systems Manager
+- [ ] Migrate runtime to ECS or Kubernetes
+
+---
 
 ## Author
-**Mohammad Maaz**, DevOps / Cloud Engineer (Fresher)
+
+**Mohammad Maaz**
+Maaz GitHub: @rulesmaaz-spec · LinkedIn: www.linkedin.com/in/mohammad-maaz-805880402 · Email: mohammadmaaz90779@gmail.com Built as part of my DevOps journey.
